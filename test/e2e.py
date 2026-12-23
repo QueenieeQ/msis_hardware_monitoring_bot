@@ -6,12 +6,18 @@ import http.server, json, os, queue, re, signal, subprocess, sys, tempfile, thre
 BIN = os.path.abspath(sys.argv[1])
 DIR = tempfile.mkdtemp(prefix="hwmon-e2e-")
 PORT = 18443
-procs, sent, inbox = {}, [], queue.Queue()
+procs, sent, inbox, logged = {}, [], queue.Queue(), []
 
 
 class Telegram(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/api/v1/import/prometheus":  # the time-series database
+            logged.append(raw.decode())
+            self.send_response(204)
+            self.end_headers()
+            return
+        body = json.loads(raw)
         result = {}
         if self.path.endswith("getUpdates"):
             try:
@@ -73,6 +79,7 @@ def main():
 listen: ["192.0.2.1:{PORT}", "127.0.0.1:{PORT}", "127.0.0.2:{PORT}"]
 data_dir: {DIR}/data
 query_timeout: 3s
+tsdb_url: http://127.0.0.1:{tg.server_port}
 telegram: {{bot_token: T, chat_ids: [7], api_url: "http://127.0.0.1:{tg.server_port}"}}
 rules:
   offline: {{for: 30s}}
@@ -129,6 +136,7 @@ machines:
     wait("after a master restart, a resumed agent recovers", lambda: got("RECOVERED c: online"), 40)
     check("no duplicate alerts", len(got("OFFLINE b")) == 1 and len(got("OFFLINE c")) == 1
           and len(got("WARNING a")) == 1 and not got("OFFLINE a"), sent)
+    check("readings of all machines are logged", all(f'hwmon_cpu_load{{machine="{n}"}}' in "".join(logged) for n in "abc"))
     hwmon("token", "-config", m, "revoke", "c")
     wait("a revoked agent is cut off", lambda: "rejected this token" in open(path("c.log")).read(), 15)
     check("and leaves the report", sorted(states()) == ["a", "b"])

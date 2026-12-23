@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")"
 umask 077
-mkdir -p master/data
+mkdir -p master/data master/tsdb
 if [ ! -e master/master.yaml ]; then
 	# Tailscale's interface is tailscale0, ZeroTier's names start with zt.
 	list=$(ip -o -4 addr show | awk '$2 ~ /^(tailscale|zt)/ {split($4, a, "/"); printf "%s\"%s:8443\"", sep, a[1]; sep=", "}')
@@ -13,7 +13,7 @@ if [ ! -e master/master.yaml ]; then
 fi
 if [ ! -e .env ]; then
 	tz=$(cat /etc/timezone 2>/dev/null || timedatectl show -p Timezone --value 2>/dev/null || echo UTC)
-	printf 'HWMON_UID=%s\nHWMON_GID=%s\nHWMON_TZ=%s\n' \
+	printf 'HWMON_UID=%s\nHWMON_GID=%s\nHWMON_TZ=%s\n# How long readings are kept: 90d, 1y, ...\nHWMON_RETENTION=1y\n' \
 		"$(id -u)" "$(id -g)" "$tz" >.env
 fi
 echo "If this machine has a firewall, allow TCP 8443 on those networks (see README)."

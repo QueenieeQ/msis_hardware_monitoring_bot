@@ -116,12 +116,27 @@ matters.
 
 ## History
 
-`master/data/hwmon.db` has one row per machine and minute, for 30 days,
-as `{"metric": [average, maximum]}`:
+The master logs every reading, one every 10 s per machine, to VictoriaMetrics,
+a time-series database that Docker Compose starts with it. Data is kept for a
+year (`HWMON_RETENTION` in `.env`) in `master/tsdb/`.
 
-    sqlite3 master/data/hwmon.db \
-      "SELECT datetime(ts,'unixepoch','localtime'), json_extract(metrics,'$.cpu_temp[1]')
-       FROM samples WHERE machine='living-room-pi' ORDER BY ts DESC LIMIT 60"
+For graphs, open http://127.0.0.1:8428/vmui on the master's machine. From
+elsewhere, use a tunnel: `ssh -L 8428:127.0.0.1:8428 MASTER`. The database has
+no login, so do not publish its port. Example queries:
+
+    hwmon_cpu_temp                                       every machine
+    hwmon_gpu_temp{machine="living-room-pi"}             one machine
+    max_over_time(hwmon_cpu_temp[1h])                    hourly peak
+    avg_over_time(hwmon_cpu_load[1d])                    daily average
+    hwmon_sensor_celsius{machine="living-room-pi"}       every sensor
+
+Each metric used in alert rules is `hwmon_` plus its name. There are also
+`hwmon_gpu_device_load`, `_temp`, `_power` and `_mem_used_mb` per GPU, and
+`hwmon_disk_device_used` and `_free_gb` per disk. Grafana can read it as a
+Prometheus data source.
+
+While the database is down, readings wait in the master's memory; restarting
+the master then loses them. Alerts and `/status` keep working either way.
 
 ## Test
 

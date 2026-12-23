@@ -1,4 +1,4 @@
-# The hwmon master. Run ./setup-master.sh once before the first start.
+# The hwmon master and its database. Run ./setup-master.sh once before the first start.
 services:
   master:
     build: .
@@ -18,6 +18,29 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 512m
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+
+  # Time-series database with every reading. Graphs: http://127.0.0.1:8428/vmui
+  # It has no login, so it is published on this machine only.
+  tsdb:
+    image: victoriametrics/victoria-metrics:v1.158.0
+    restart: always
+    user: "${HWMON_UID}:${HWMON_GID}"
+    command:
+      - -storageDataPath=/tsdb
+      - -retentionPeriod=${HWMON_RETENTION:-1y}
+      - -memory.allowedBytes=256MB
+      # A retried write may arrive twice; keep one copy.
+      - -dedup.minScrapeInterval=1ms
+    ports: ["127.0.0.1:8428:8428"]
+    volumes:
+      - ./master/tsdb:/tsdb
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
     logging:
       driver: json-file
       options: {max-size: 10m, max-file: "3"}

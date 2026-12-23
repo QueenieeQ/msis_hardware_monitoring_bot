@@ -5,10 +5,12 @@ import (
 	"crypto/tls"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -308,6 +310,65 @@ func TestOldDatabaseUpgrade(t *testing.T) {
 	}
 	if n, _, _, err := s.Join("pc", strings.Repeat("b", 64)); err != nil || n != "pc-2" {
 		t.Fatal(n, err)
+	}
+}
+
+func TestHistory(t *testing.T) {
+	var mu sync.Mutex
+	down, got := true, ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if down {
+			w.WriteHeader(503)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		got += string(b)
+		w.WriteHeader(204)
+	}))
+	defer srv.Close()
+	load := 5.5
+	h := NewHistory(srv.URL)
+	h.Add("a", t0, &proto.Snapshot{
+		Metrics: map[string]float64{proto.CPUTemp: 40, "made_up": 1},
+		Temps:   []proto.Temp{{Chip: "ram", Label: "t", Celsius: 30}, {Chip: "ram", Label: "t", Celsius: 31}},
+		GPUs:    []proto.GPU{{Name: "x\"} 1\nevil 2", Load: &load}}})
+	h.Add("b", t0, &proto.Snapshot{Metrics: map[string]float64{proto.CPULoad: 0}})
+	if h.flush(t.Context()) == nil {
+		t.Fatal("an outage must be reported")
+	}
+	mu.Lock()
+	down = false
+	mu.Unlock()
+	if err := h.flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	want := `hwmon_cpu_temp{machine="a"} 40 1767225600000
+hwmon_sensor_celsius{machine="a",chip="ram",sensor="t"} 30 1767225600000
+hwmon_sensor_celsius{machine="a",chip="ram",sensor="t #2"} 31 1767225600000
+hwmon_gpu_device_load{machine="a",gpu="0",model="x\"} 1?evil 2"} 5.5 1767225600000
+hwmon_cpu_load{machine="b"} 0 1767225600000
+`
+	if got != want {
+		t.Fatalf("got:\n%s", got)
+	}
+	if len(h.batches) != 0 || h.size != 0 {
+		t.Fatal("queue not empty")
+	}
+}
+
+func TestHistoryMemoryLimit(t *testing.T) {
+	h := NewHistory("http://127.0.0.1:1")
+	s := &proto.Snapshot{}
+	for i := range 128 {
+		s.Temps = append(s.Temps, proto.Temp{Chip: strings.Repeat("c", 80), Label: strings.Repeat("l", 70) + strconv.Itoa(i)})
+	}
+	for range 3000 { // about 75 MB
+		h.Add("a", t0, s)
+	}
+	if h.size > maxWaiting || h.dropped == 0 {
+		t.Fatal(h.size, h.dropped)
 	}
 }
 

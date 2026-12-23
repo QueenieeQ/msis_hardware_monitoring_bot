@@ -142,6 +142,7 @@ func Run(ctx context.Context, cfg *Config) error {
 	defer cancel()
 	var wg sync.WaitGroup
 	wg.Go(func() { hub.Run(ctx) })
+	wg.Go(func() { hub.history.Run(ctx) })
 	if cfg.Telegram.BotToken != "" {
 		tg := NewTelegram(cfg.Telegram, hub)
 		wg.Go(func() { tg.Deliver(ctx) })

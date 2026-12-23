@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -27,10 +26,6 @@ const schema = `
 CREATE TABLE IF NOT EXISTS tokens (
   name TEXT PRIMARY KEY, role TEXT NOT NULL, hash TEXT NOT NULL UNIQUE,
   created INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, last_seen INTEGER NOT NULL DEFAULT 0, device TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS samples (
-  machine TEXT NOT NULL, ts INTEGER NOT NULL, metrics TEXT NOT NULL,
-  PRIMARY KEY (machine, ts)) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS samples_ts ON samples (ts);
 CREATE TABLE IF NOT EXISTS alerts (
   machine TEXT NOT NULL, rule TEXT NOT NULL, since INTEGER NOT NULL,
   notified INTEGER NOT NULL, value REAL NOT NULL, PRIMARY KEY (machine, rule));
@@ -152,21 +147,6 @@ func (s *Store) Tokens(role string) ([]TokenInfo, error) {
 
 func (s *Store) Seen(name string, at time.Time) error {
 	_, err := s.db.Exec(`UPDATE tokens SET last_seen=? WHERE name=?`, at.UnixMilli(), name)
-	return err
-}
-
-// AddSample stores one minute of history: {"metric":[average,maximum]}.
-func (s *Store) AddSample(machine string, minute time.Time, m map[string][2]float64) error {
-	b, err := json.Marshal(m)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`INSERT OR REPLACE INTO samples VALUES (?,?,?)`, machine, minute.Unix(), string(b))
-	return err
-}
-
-func (s *Store) Prune(before time.Time) error {
-	_, err := s.db.Exec(`DELETE FROM samples WHERE ts < ?`, before.Unix())
 	return err
 }
 

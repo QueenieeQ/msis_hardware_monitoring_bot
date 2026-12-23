@@ -19,17 +19,17 @@ import (
 )
 
 type Config struct {
-	Listen        link.List                 `yaml:"listen"`
-	PublicURL     link.List                 `yaml:"public_url"` // if agents must use another address than listen
-	Repo          string                    `yaml:"repo"`       // GitHub owner/name that devices install from
-	DataDir       string                    `yaml:"data_dir"`
-	TLSCert       string                    `yaml:"tls_cert"` // empty: self-signed, pinned by agents
-	TLSKey        string                    `yaml:"tls_key"`
-	RetentionDays int                       `yaml:"retention_days"`
-	QueryTimeout  time.Duration             `yaml:"query_timeout"`
-	Telegram      TelegramConfig            `yaml:"telegram"`
-	Rules         map[string]RulePatch      `yaml:"rules"`
-	Machines      map[string]MachinePatches `yaml:"machines"`
+	Listen       link.List                 `yaml:"listen"`
+	PublicURL    link.List                 `yaml:"public_url"` // if agents must use another address than listen
+	Repo         string                    `yaml:"repo"`       // GitHub owner/name that devices install from
+	DataDir      string                    `yaml:"data_dir"`
+	TLSCert      string                    `yaml:"tls_cert"` // empty: self-signed, pinned by agents
+	TLSKey       string                    `yaml:"tls_key"`
+	TSDB         string                    `yaml:"tsdb_url"` // VictoriaMetrics; empty: no history
+	QueryTimeout time.Duration             `yaml:"query_timeout"`
+	Telegram     TelegramConfig            `yaml:"telegram"`
+	Rules        map[string]RulePatch      `yaml:"rules"`
+	Machines     map[string]MachinePatches `yaml:"machines"`
 
 	rules  map[string]Rule   // merged defaults and Rules
 	models map[string]string // board model by machine; guarded by Hub.mu
@@ -121,7 +121,7 @@ func LoadConfig(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Config{Listen: link.List{"127.0.0.1:8443"}, DataDir: "/var/lib/hwmon", RetentionDays: 30, QueryTimeout: 5 * time.Second}
+	c := &Config{Listen: link.List{"127.0.0.1:8443"}, DataDir: "/var/lib/hwmon", TSDB: "http://127.0.0.1:8428", QueryTimeout: 5 * time.Second}
 	c.Telegram.APIURL = "https://api.telegram.org"
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -154,8 +154,8 @@ func (c *Config) prepare() error {
 			return errors.New("public_url must start with https://")
 		}
 	}
-	if c.RetentionDays < 1 || c.QueryTimeout < 2*time.Second || c.QueryTimeout > time.Minute {
-		return errors.New("retention_days must be at least 1 and query_timeout between 2s and 1m")
+	if c.QueryTimeout < 2*time.Second || c.QueryTimeout > time.Minute {
+		return errors.New("query_timeout must be between 2s and 1m")
 	}
 	c.models = map[string]string{}
 	c.rules = defaultRules()

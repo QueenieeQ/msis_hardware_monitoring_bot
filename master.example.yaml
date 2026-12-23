@@ -15,7 +15,10 @@ repo: ""
 # Only needed if agents reach the master by another address than "listen".
 # public_url: https://monitor.example.com:8443
 
-retention_days: 30
+# Where every reading is logged: the VictoriaMetrics container in compose.yaml.
+# "" turns the log off. .env sets how long it is kept (HWMON_RETENTION).
+tsdb_url: http://127.0.0.1:8428
+
 query_timeout: 5s
 
 telegram:

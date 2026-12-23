@@ -32,19 +32,12 @@ type Hub struct {
 	baseline time.Time // offline timers never start before this
 	lastTick time.Time
 	pending  map[string]chan *proto.Snapshot // by machine + "/" + request ID
-	minutes  map[string]*minute
+	history  *History
 }
 
 type agentConn struct {
 	name, hash string
 	ws         *websocket.Conn
-}
-
-type minute struct {
-	start time.Time
-	sum   map[string]float64
-	n     map[string]int
-	max   map[string]float64
 }
 
 // wall strips the monotonic clock, which stops while the host is suspended.
@@ -54,7 +47,7 @@ func NewHub(cfg *Config, store *Store) (*Hub, error) {
 	now := wall()
 	h := &Hub{cfg: cfg, store: store, wake: make(chan struct{}, 1), engine: NewEngine(cfg),
 		conns: map[string]*agentConn{}, lastSeen: map[string]time.Time{}, baseline: now, lastTick: now,
-		pending: map[string]chan *proto.Snapshot{}, minutes: map[string]*minute{}}
+		pending: map[string]chan *proto.Snapshot{}, history: NewHistory(cfg.TSDB)}
 	saved, err := store.Alerts()
 	if err != nil {
 		return nil, err
@@ -92,28 +85,17 @@ func (h *Hub) emit(events []Event) {
 	}
 }
 
-// Run drives offline checks and history cleanup.
+// Run drives offline checks.
 func (h *Hub) Run(ctx context.Context) {
 	tick := time.NewTicker(tickEvery)
 	defer tick.Stop()
-	var pruned time.Time
 	for {
 		select {
 		case <-ctx.Done():
-			h.mu.Lock()
-			for name := range h.minutes {
-				h.flush(name)
-			}
-			h.mu.Unlock()
 			return
 		case <-tick.C:
 		}
-		now := wall()
-		h.tick(now)
-		if now.Sub(pruned) > time.Hour {
-			pruned = now
-			logErr("prune history", h.store.Prune(now.AddDate(0, 0, -h.cfg.RetentionDays)))
-		}
+		h.tick(wall())
 	}
 }
 
@@ -242,35 +224,7 @@ func (h *Hub) telemetry(name string, now time.Time, s *proto.Snapshot) {
 	gap := max(minMaxGap, time.Duration(3*interval*float64(time.Second)))
 	h.emit(h.engine.Observe(name, now, s.Metrics, gap))
 
-	start := now.Truncate(time.Minute)
-	if m := h.minutes[name]; m != nil && !m.start.Equal(start) {
-		h.flush(name)
-	}
-	m := h.minutes[name]
-	if m == nil {
-		m = &minute{start, map[string]float64{}, map[string]int{}, map[string]float64{}}
-		h.minutes[name] = m
-	}
-	for _, k := range proto.Metrics { // ignores names we do not know
-		if v, ok := s.Metrics[k]; ok {
-			if m.n[k] == 0 || v > m.max[k] {
-				m.max[k] = v
-			}
-			m.sum[k] += v
-			m.n[k]++
-		}
-	}
-}
-
-// flush writes a finished minute to history. Call with mu held.
-func (h *Hub) flush(name string) {
-	m := h.minutes[name]
-	delete(h.minutes, name)
-	out := map[string][2]float64{}
-	for k, n := range m.n {
-		out[k] = [2]float64{m.sum[k] / float64(n), m.max[k]}
-	}
-	logErr("save history", h.store.AddSample(name, m.start, out))
+	h.history.Add(name, now, s)
 }
 
 // Status asks every agent (or just one) for a fresh reading and builds the
