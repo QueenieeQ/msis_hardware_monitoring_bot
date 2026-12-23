@@ -70,7 +70,7 @@ def main():
     tg = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Telegram)
     threading.Thread(target=tg.serve_forever, daemon=True).start()
     put("master.yaml", f"""
-listen: 127.0.0.1:{PORT}
+listen: ["192.0.2.1:{PORT}", "127.0.0.1:{PORT}", "127.0.0.2:{PORT}"]
 data_dir: {DIR}/data
 query_timeout: 3s
 telegram: {{bot_token: T, chat_ids: [7], api_url: "http://127.0.0.1:{tg.server_port}"}}
@@ -85,7 +85,9 @@ machines:
     for n in ("a", "b", "c", "op"):
         role = ["-operator"] if n == "op" else []
         tok = hwmon("token", "-config", m, "add", *role, n)
-        put(n + ".yaml", f"master: https://127.0.0.1:{PORT}\ntoken: {tok}\nfingerprint: {fp}\ninterval: 2s\n")
+        # b must skip a dead address and use the master's second one
+        addr = f"https://127.0.0.1:{PORT}" if n != "b" else f'["https://127.0.0.3:{PORT}", "https://127.0.0.2:{PORT}"]'
+        put(n + ".yaml", f"master: {addr}\ntoken: {tok}\nfingerprint: {fp}\ninterval: 2s\n")
     put("evil.yaml", open(path("op.yaml")).read().replace(fp, "00" * 32))
 
     def status(cfg="op", *a, ok=True): return hwmon("status", "-config", path(cfg + ".yaml"), *a, ok=ok)
@@ -95,6 +97,7 @@ machines:
     for n in "abc":
         start(n, "agent", "-config", path(n + ".yaml"))
     wait("three agents connect", lambda: open(path("master.log")).read().count(": connected") == 3, 10)
+    check("one falls over to the second address", "connected to https://127.0.0.2" in open(path("b.log")).read())
     s = states()
     check("all three answer a live query", all(x.get("snapshot") for x in s.values()) and len(s) == 3, s)
     check("wrong certificate fingerprint is refused", "fingerprint" in status("evil", ok=False))

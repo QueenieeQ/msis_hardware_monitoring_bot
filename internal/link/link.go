@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -19,9 +20,28 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// List is a YAML value that may be one string or several.
+type List []string
+
+func (l *List) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		*l = nil
+		if n.Value != "" {
+			*l = List{n.Value}
+		}
+		return nil
+	}
+	var v []string
+	if err := n.Decode(&v); err != nil {
+		return err
+	}
+	*l = v
+	return nil
+}
+
 // Config is used by both `hwmon agent` and `hwmon status`.
 type Config struct {
-	Master      string        `yaml:"master"`      // https://host:port
+	Master      List          `yaml:"master"`      // https://host:port, one or several to try in turn
 	Token       string        `yaml:"token"`       // from `hwmon token add`
 	Fingerprint string        `yaml:"fingerprint"` // SHA-256 of a self-signed master certificate
 	Interval    time.Duration `yaml:"interval"`    // agent only
@@ -38,11 +58,17 @@ func Load(path string) (*Config, error) {
 	if err := dec.Decode(c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	c.Master = strings.TrimRight(c.Master, "/")
-	u, err := url.Parse(c.Master)
+	if len(c.Master) == 0 {
+		return nil, fmt.Errorf("%s: master is missing", path)
+	}
+	for i, m := range c.Master {
+		m = strings.TrimRight(m, "/")
+		if u, err := url.Parse(m); err != nil || u.Scheme != "https" || u.Host == "" {
+			return nil, fmt.Errorf("%s: master must look like https://host:8443", path)
+		}
+		c.Master[i] = m
+	}
 	switch {
-	case err != nil || u.Scheme != "https" || u.Host == "":
-		return nil, fmt.Errorf("%s: master must look like https://host:8443", path)
 	case c.Token == "":
 		return nil, fmt.Errorf("%s: token is missing", path)
 	case c.Interval < 2*time.Second || c.Interval > 30*time.Second:
@@ -81,6 +107,7 @@ func (c *Config) HTTPClient() *http.Client {
 	}
 	return &http.Client{
 		Transport: &http.Transport{TLSClientConfig: conf, Proxy: http.ProxyFromEnvironment,
+			DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 			TLSHandshakeTimeout: 10 * time.Second},
 		// Never carry the token to another host.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

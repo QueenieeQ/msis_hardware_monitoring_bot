@@ -1,6 +1,7 @@
-# Address to listen on. setup-master.sh fills in this machine's Tailscale
-# address, so that only your tailnet can reach it.
-listen: 127.0.0.1:8443
+# Addresses to listen on, one or several. setup-master.sh fills in this
+# machine's Tailscale and ZeroTier addresses, so only those networks reach it.
+# Devices learn all of them when they join and use whichever works.
+listen: ["127.0.0.1:8443"]
 data_dir: /data   # inside the container; ./master/data on this machine
 
 # For a public server with a real certificate. Leave out to use a self-signed

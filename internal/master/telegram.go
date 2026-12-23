@@ -232,7 +232,7 @@ func (t *Telegram) answer(ctx context.Context, text string) string {
 		if err != nil {
 			return "Cannot add devices yet: " + err.Error()
 		}
-		return "On the new device, join your Tailscale network, then paste this. It is the same for every device; keep it private.\n\n" + line
+		return "On the new device, join your Tailscale or ZeroTier network (either is enough), then paste this. It is the same for every device; keep it private.\n\n" + line
 	case "/start", "/help":
 		return "/add - add a device\n/status - check every machine now\n/status NAME - one machine, with processes\n/alerts - active alerts"
 	}

@@ -45,16 +45,18 @@ func joinKey(dir string, renew bool) (string, error) {
 
 // JoinCode builds the code that is the same for every new device.
 func JoinCode(cfg *Config, renew bool) (string, error) {
-	url := strings.TrimRight(cfg.PublicURL, "/")
-	if url == "" {
-		host, _, err := net.SplitHostPort(cfg.Listen)
-		if err != nil {
-			return "", err
+	var urls []string
+	for _, u := range cfg.PublicURL {
+		urls = append(urls, strings.TrimRight(u, "/"))
+	}
+	if urls == nil {
+		for _, a := range cfg.Listen {
+			host, _, _ := net.SplitHostPort(a) // checked by LoadConfig
+			if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+				return "", errors.New("set public_url in master.yaml, because listen names no single address")
+			}
+			urls = append(urls, "https://"+a)
 		}
-		if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
-			return "", errors.New("set public_url in master.yaml, because listen names no single address")
-		}
-		url = "https://" + cfg.Listen
 	}
 	fp := ""
 	if cfg.TLSCert == "" {
@@ -68,7 +70,7 @@ func JoinCode(cfg *Config, renew bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return link.EncodeJoin(url, fp, key), nil
+	return link.EncodeJoin(urls, fp, key), nil
 }
 
 // JoinCommand is the full line to paste on a new device.

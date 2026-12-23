@@ -185,14 +185,22 @@ func status(ctx context.Context, config, machine string, asJSON bool) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 75*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", cfg.Master+"/v1/status?machine="+url.QueryEscape(machine), nil)
-	if err != nil {
-		return err
+	client := cfg.HTTPClient()
+	var resp *http.Response
+	var problems []error
+	for _, m := range cfg.Master {
+		req, err := http.NewRequestWithContext(ctx, "GET", m+"/v1/status?machine="+url.QueryEscape(machine), nil)
+		if err != nil {
+			return err
+		}
+		req.Header = cfg.Header()
+		if resp, err = client.Do(req); err == nil {
+			break
+		}
+		problems = append(problems, err)
 	}
-	req.Header = cfg.Header()
-	resp, err := cfg.HTTPClient().Do(req)
-	if err != nil {
-		return err
+	if resp == nil {
+		return errors.Join(problems...)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

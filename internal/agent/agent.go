@@ -29,11 +29,19 @@ func Run(ctx context.Context, cfg *link.Config) error {
 	col := collect.New(cfg.Interval)
 	client := cfg.HTTPClient()
 	backoff := minBackoff
+	at := 0 // which address is in use
 	for {
 		start := time.Now()
-		err := session(ctx, cfg, client, col)
+		connected, err := session(ctx, cfg, cfg.Master[at], client, col)
 		if ctx.Err() != nil {
 			return nil
+		}
+		if !connected {
+			// Try the next address at once; wait only after trying them all.
+			if at = (at + 1) % len(cfg.Master); at != 0 {
+				log.Printf("%v; trying %s", err, cfg.Master[at])
+				continue
+			}
 		}
 		if time.Since(start) > maxBackoff {
 			backoff = minBackoff
@@ -49,19 +57,19 @@ func Run(ctx context.Context, cfg *link.Config) error {
 	}
 }
 
-func session(parent context.Context, cfg *link.Config, client *http.Client, col *collect.Collector) error {
-	dialCtx, stop := context.WithTimeout(parent, 20*time.Second)
-	conn, resp, err := websocket.Dial(dialCtx, cfg.Master+"/v1/agent",
+func session(parent context.Context, cfg *link.Config, master string, client *http.Client, col *collect.Collector) (connected bool, err error) {
+	dialCtx, stop := context.WithTimeout(parent, 10*time.Second)
+	conn, resp, err := websocket.Dial(dialCtx, master+"/v1/agent",
 		&websocket.DialOptions{HTTPClient: client, HTTPHeader: cfg.Header()})
 	stop()
 	if err != nil {
 		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-			return fmt.Errorf("the master rejected this token")
+			return false, fmt.Errorf("the master rejected this token")
 		}
-		return err
+		return false, err
 	}
 	defer conn.CloseNow()
-	log.Printf("connected to %s", cfg.Master)
+	log.Printf("connected to %s", master)
 
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
@@ -110,9 +118,9 @@ func session(parent context.Context, cfg *link.Config, client *http.Client, col 
 		var m proto.Message
 		if err := wsjson.Read(ctx, conn, &m); err != nil {
 			if cause := context.Cause(ctx); cause != nil {
-				return cause
+				return true, cause
 			}
-			return err
+			return true, err
 		}
 		if m.Type != proto.StatusReq {
 			continue

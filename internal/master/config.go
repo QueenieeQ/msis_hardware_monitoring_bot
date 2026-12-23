@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"os"
 	"regexp"
 	"slices"
@@ -13,12 +14,13 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"hwmon/internal/link"
 	"hwmon/internal/proto"
 )
 
 type Config struct {
-	Listen        string                    `yaml:"listen"`
-	PublicURL     string                    `yaml:"public_url"` // if agents must use another address than listen
+	Listen        link.List                 `yaml:"listen"`
+	PublicURL     link.List                 `yaml:"public_url"` // if agents must use another address than listen
 	Repo          string                    `yaml:"repo"`       // GitHub owner/name that devices install from
 	DataDir       string                    `yaml:"data_dir"`
 	TLSCert       string                    `yaml:"tls_cert"` // empty: self-signed, pinned by agents
@@ -119,7 +121,7 @@ func LoadConfig(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Config{Listen: "127.0.0.1:8443", DataDir: "/var/lib/hwmon", RetentionDays: 30, QueryTimeout: 5 * time.Second}
+	c := &Config{Listen: link.List{"127.0.0.1:8443"}, DataDir: "/var/lib/hwmon", RetentionDays: 30, QueryTimeout: 5 * time.Second}
 	c.Telegram.APIURL = "https://api.telegram.org"
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -139,8 +141,18 @@ func (c *Config) prepare() error {
 	if c.Repo != "" && !regexp.MustCompile(`^[\w.-]+/[\w.-]+$`).MatchString(c.Repo) {
 		return errors.New("repo must look like owner/name")
 	}
-	if c.PublicURL != "" && !strings.HasPrefix(c.PublicURL, "https://") {
-		return errors.New("public_url must start with https://")
+	if len(c.Listen) == 0 {
+		return errors.New("listen is empty")
+	}
+	for _, a := range c.Listen {
+		if _, _, err := net.SplitHostPort(a); err != nil {
+			return fmt.Errorf("listen: %w", err)
+		}
+	}
+	for _, u := range c.PublicURL {
+		if !strings.HasPrefix(u, "https://") {
+			return errors.New("public_url must start with https://")
+		}
 	}
 	if c.RetentionDays < 1 || c.QueryTimeout < 2*time.Second || c.QueryTimeout > time.Minute {
 		return errors.New("retention_days must be at least 1 and query_timeout between 2s and 1m")

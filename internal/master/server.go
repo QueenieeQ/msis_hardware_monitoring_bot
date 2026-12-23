@@ -134,11 +134,6 @@ func Run(ctx context.Context, cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	ln, err := net.Listen("tcp", cfg.Listen)
-	if err != nil {
-		return err
-	}
-	log.Printf("listening on https://%s", ln.Addr())
 	if cfg.TLSCert == "" {
 		log.Printf("certificate fingerprint: %s", Fingerprint(cert))
 	}
@@ -159,12 +154,33 @@ func Run(ctx context.Context, cfg *Config) error {
 		BaseContext: func(net.Listener) context.Context { return ctx },
 		// WebSockets need HTTP/1.1.
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}}}
-	wg.Go(func() { <-ctx.Done(); srv.Close() })
-	err = srv.ServeTLS(ln, "", "")
-	cancel()
-	wg.Wait()
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+	for _, addr := range cfg.Listen {
+		wg.Go(func() { serve(ctx, srv, addr) })
 	}
-	return err
+	<-ctx.Done()
+	srv.Close()
+	wg.Wait()
+	return nil
+}
+
+// serve listens on one address. It keeps retrying, because a VPN address may
+// appear only after the master starts, and must not hold up the others.
+func serve(ctx context.Context, srv *http.Server, addr string) {
+	last := ""
+	for ctx.Err() == nil {
+		ln, err := net.Listen("tcp", addr)
+		if err == nil {
+			last = ""
+			log.Printf("listening on https://%s", ln.Addr())
+			err = srv.ServeTLS(ln, "", "")
+		}
+		if errors.Is(err, http.ErrServerClosed) {
+			return
+		}
+		if err.Error() != last {
+			last = err.Error()
+			log.Printf("%s: %v; retrying", addr, err)
+		}
+		pause(ctx, 5*time.Second)
+	}
 }

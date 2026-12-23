@@ -13,32 +13,33 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
 
-// A join code carries all a new device needs: the master's address, its
+// A join code carries all a new device needs: the master's addresses, its
 // certificate fingerprint and the key that allows joining. The same code works
 // for every device.
 const joinPrefix = "hwj_"
 
-func EncodeJoin(master, fingerprint, key string) string {
-	return joinPrefix + base64.RawURLEncoding.EncodeToString([]byte(key+"|"+fingerprint+"|"+master))
+func EncodeJoin(masters []string, fingerprint, key string) string {
+	return joinPrefix + base64.RawURLEncoding.EncodeToString([]byte(key+"|"+fingerprint+"|"+strings.Join(masters, ",")))
 }
 
-func decodeJoin(code string) (master, fingerprint, key string, err error) {
+func decodeJoin(code string) (masters []string, fingerprint, key string, err error) {
 	raw, ok := strings.CutPrefix(strings.TrimSpace(code), joinPrefix)
 	b, err := base64.RawURLEncoding.DecodeString(raw)
 	f := strings.SplitN(string(b), "|", 3)
 	if !ok || err != nil || len(f) != 3 || !strings.HasPrefix(f[2], "https://") {
-		return "", "", "", errors.New("this is not a complete join code; copy the whole command again")
+		return nil, "", "", errors.New("this is not a complete join code; copy the whole command again")
 	}
 	if f[1] != "" {
 		if _, err := parseFingerprint(f[1]); err != nil {
-			return "", "", "", err
+			return nil, "", "", err
 		}
 	}
-	return f[2], f[1], f[0], nil
+	return strings.Split(f[2], ","), f[1], f[0], nil
 }
 
 type JoinRequest struct {
@@ -85,7 +86,7 @@ func spareMAC(macs []string) []string {
 
 // Join registers this device and writes the agent config.
 func Join(ctx context.Context, code, name, path string) (string, error) {
-	master, fp, key, err := decodeJoin(code)
+	masters, fp, key, err := decodeJoin(code)
 	if err != nil {
 		return "", err
 	}
@@ -98,21 +99,31 @@ func Join(ctx context.Context, code, name, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cfg := &Config{Master: master, Token: key, Fingerprint: fp}
 	body, err := json.Marshal(JoinRequest{name, id})
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "POST", master+"/v1/join", bytes.NewReader(body))
-	if err != nil {
-		return "", err
+	cfg := &Config{Token: key, Fingerprint: fp}
+	client := cfg.HTTPClient()
+	client.Timeout = 8 * time.Second
+	var resp *http.Response
+	var problems []error
+	for i, m := range masters {
+		req, err := http.NewRequestWithContext(ctx, "POST", m+"/v1/join", bytes.NewReader(body))
+		if err != nil {
+			return "", err
+		}
+		req.Header = cfg.Header()
+		if resp, err = client.Do(req); err == nil {
+			// Remember every address, the working one first.
+			masters = append([]string{m}, slices.Delete(slices.Clone(masters), i, i+1)...)
+			break
+		}
+		problems = append(problems, err)
 	}
-	req.Header = cfg.Header()
-	resp, err := cfg.HTTPClient().Do(req)
-	if err != nil {
-		return "", fmt.Errorf("cannot reach the master at %s; is this device on the same Tailscale network?\n(%w)", master, err)
+	if resp == nil {
+		return "", fmt.Errorf("cannot reach the master at %s; is this device on the same Tailscale or ZeroTier network?\n%w",
+			strings.Join(masters, " or "), errors.Join(problems...))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -126,7 +137,11 @@ func Join(ctx context.Context, code, name, path string) (string, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 10000)).Decode(&r); err != nil {
 		return "", err
 	}
-	text := fmt.Sprintf("master: %q\ntoken: %q\nfingerprint: %q\ninterval: 10s\n", master, r.Token, fp)
+	list, err := json.Marshal(masters) // also valid YAML
+	if err != nil {
+		return "", err
+	}
+	text := fmt.Sprintf("master: %s\ntoken: %q\nfingerprint: %q\ninterval: 10s\n", list, r.Token, fp)
 	tmp := path + ".new"
 	if err := os.WriteFile(tmp, []byte(text), 0o600); err != nil {
 		return "", err

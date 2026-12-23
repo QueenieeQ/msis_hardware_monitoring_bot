@@ -245,7 +245,7 @@ func TestJoin(t *testing.T) {
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
 	srv.StartTLS()
 	defer srv.Close()
-	cfg.PublicURL = srv.URL
+	cfg.PublicURL = link.List{"https://127.0.0.1:1", srv.URL} // the first is dead
 	code, err := JoinCode(cfg, false)
 	if err != nil {
 		t.Fatal(err)
@@ -262,6 +262,9 @@ func TestJoin(t *testing.T) {
 	c, err := link.Load(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(c.Master) != 2 || c.Master[0] != srv.URL {
+		t.Fatal("the working address must come first, the other be kept: ", c.Master)
 	}
 	if n, _ := h.store.Authenticate(hash(c.Token), RoleAgent); n != "my-pi-" {
 		t.Fatal("the new token does not work")
