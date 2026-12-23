@@ -3,6 +3,7 @@ package collect
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,6 +141,19 @@ func TestJetsonNano(t *testing.T) {
 		if x.Label == "PMIC-Die" {
 			t.Error("PMIC-Die is a fixed 100 °C, not a reading")
 		}
+	}
+}
+
+func TestJetsonPowerNotReadable(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can read everything")
+	}
+	c := fakeTree(t, "nvidia,tegra210\x00")
+	f := "bus/i2c/drivers/ina3221x/6-0040/iio:device0/rail_name_0"
+	write(t, c.Sys, f, "POM_5V_IN")
+	os.Chmod(filepath.Join(c.Sys, f), 0)
+	if s := boardSnapshot(c); !strings.HasPrefix(s.Unavailable[proto.BoardPower], "no permission") {
+		t.Error(s.Unavailable[proto.BoardPower])
 	}
 }
 

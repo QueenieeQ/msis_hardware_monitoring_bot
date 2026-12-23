@@ -1,6 +1,7 @@
 package collect
 
 import (
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -68,7 +69,11 @@ func (c *Collector) rails(s *proto.Snapshot) {
 	}
 	// JetPack 4: milliwatts through the IIO driver.
 	names, _ := filepath.Glob(filepath.Join(c.Sys, "bus/i2c/drivers/ina3221x/*/iio:device*/rail_name_*"))
+	denied := false
 	for _, f := range names {
+		if _, err := os.ReadFile(f); os.IsPermission(err) {
+			denied = true
+		}
 		ch := f[strings.LastIndexByte(f, '_')+1:]
 		add(readTrim(f), number(filepath.Join(filepath.Dir(f), "in_power"+ch+"_input"), 1000))
 	}
@@ -89,6 +94,9 @@ func (c *Collector) rails(s *proto.Snapshot) {
 	}
 	if _, ok := s.Metrics[proto.BoardPower]; !ok {
 		s.Unavailable[proto.BoardPower] = "no whole-board power sensor"
+		if denied {
+			s.Unavailable[proto.BoardPower] = "no permission to read the power sensor; update the agent"
+		}
 	}
 }
 

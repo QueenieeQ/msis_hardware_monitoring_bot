@@ -108,7 +108,8 @@ matters.
 ## Limits
 
 - On PCs, power is CPU package and GPU, not the whole machine.
-- The agent service makes the CPU energy counters readable by its own group.
+- The agent service makes the power sensors (CPU energy counters, Jetson power
+  monitor) readable by its own group.
   Linux restricts them because they can leak information to local users.
 - Per-process GPU memory covers compute processes on NVIDIA PCs only.
 - Process names are sent, never command lines.

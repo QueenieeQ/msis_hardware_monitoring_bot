@@ -91,9 +91,10 @@ StartLimitIntervalSec=0
 
 [Service]
 User=hwmon-agent
-# These run as root ("+") and may fail ("-"). CPU energy counters are root-only
-# and reset at boot; nvidia-smi creates the GPU device files on headless PCs.
+# These run as root ("+") and may fail ("-"). The power sensors of PCs and
+# Jetsons are root-only and reset at boot; nvidia-smi creates the GPU device files on headless PCs.
 ExecStartPre=-+/bin/sh -c 'chgrp hwmon-agent /sys/class/powercap/intel-rapl:*/energy_uj && chmod g+r /sys/class/powercap/intel-rapl:*/energy_uj'
+ExecStartPre=-+/bin/sh -c 'cd /sys/bus/i2c/drivers/ina3221x && chgrp hwmon-agent */iio:device*/rail_name_? */iio:device*/in_power?_input && chmod g+r */iio:device*/rail_name_? */iio:device*/in_power?_input'
 ExecStartPre=-+/bin/sh -c 'timeout 20 nvidia-smi -L >/dev/null 2>&1'
 ExecStart=/usr/local/bin/hwmon agent -config /etc/hwmon/agent.yaml
 Restart=always
