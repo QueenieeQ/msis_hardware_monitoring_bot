@@ -1,0 +1,5 @@
+/hwmon
+/dist/
+# config with secrets, and data
+/master/
+/.env

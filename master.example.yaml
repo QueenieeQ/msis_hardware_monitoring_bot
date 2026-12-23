@@ -1,0 +1,42 @@
+# Address to listen on. setup-master.sh fills in this machine's Tailscale
+# address, so that only your tailnet can reach it.
+listen: 127.0.0.1:8443
+data_dir: /data   # inside the container; ./master/data on this machine
+
+# For a public server with a real certificate. Leave out to use a self-signed
+# one, which agents verify by fingerprint.
+# tls_cert: /etc/hwmon/fullchain.pem
+# tls_key: /etc/hwmon/privkey.pem
+
+# The GitHub repository that devices install from, as owner/name.
+repo: ""
+
+# Only needed if agents reach the master by another address than "listen".
+# public_url: https://monitor.example.com:8443
+
+retention_days: 30
+query_timeout: 5s
+
+telegram:
+  bot_token: ""   # from @BotFather
+  chat_ids: []    # who may send commands and gets alerts
+
+# The built-in rules, shown with their defaults. Set only what you want to
+# change; add your own under a new name; use "disabled: true" to drop one.
+# Metrics: cpu_load cpu_temp cpu_power gpu_load gpu_temp gpu_power board_power
+#          nvme_temp board_temp mem_used disk_used load_per_cpu
+# On a Raspberry Pi the CPU limit is 77 °C unless you set one, because a Pi
+# slows itself down from 80 °C.
+rules:
+  cpu_load_high: {above: 90, clear: 80, for: 10m, severity: warning, remind: 30m}
+  # cpu_temp_high: {above: 85, clear: 80, for: 2m, severity: critical, remind: 30m}
+  gpu_temp_high: {above: 83, clear: 78, for: 2m, severity: critical, remind: 30m}
+  offline: {for: 1m, severity: critical, remind: 30m}
+  # gpu_load_high: {metric: gpu_load, above: 95, clear: 85, for: 30m}
+
+# Changes for single machines, by token name.
+machines: {}
+#  gpu-server-1:
+#    rules:
+#      cpu_temp_high: {above: 95}
+#      cpu_load_high: {disabled: true}

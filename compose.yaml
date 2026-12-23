@@ -1,0 +1,23 @@
+# The hwmon master. Run ./setup-master.sh once before the first start.
+services:
+  master:
+    build: .
+    image: hwmon-master
+    restart: always
+    # Host networking lets the master bind to the Tailscale address itself and
+    # retry until it exists. A published port would fail for good if Docker
+    # started before Tailscale.
+    network_mode: host
+    user: "${HWMON_UID}:${HWMON_GID}"
+    environment:
+      TZ: "${HWMON_TZ:-UTC}"
+    volumes:
+      - ./master:/etc/hwmon:ro
+      - ./master/data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
